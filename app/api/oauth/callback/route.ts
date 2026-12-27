@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
   if (code) {
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const supabase = createClient(cookieStore);
     // await supabase.auth.exchangeCodeForSession(code);
 
@@ -75,7 +75,7 @@ export async function GET(request: Request) {
     }
 
     // URL to redirect to after sign in process completes
-    return NextResponse.redirect(requestUrl.origin);
+    return NextResponse.redirect(`${requestUrl.origin}?auth=1`);
   }
 
   async function getToken(code: string) {

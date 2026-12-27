@@ -3,14 +3,19 @@ on:
   push:
     branches:
       - main
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
     steps:
-      - uses: GoogleCloudPlatform/release-please-action@v2
+      - uses: googleapis/release-please-action@v4
         with:
           token: ${{ secrets.GH_TOKEN }}
           release-type: node
-          package-name: paper-ai
-permissions:
-  contents: write
+          target-branch: main

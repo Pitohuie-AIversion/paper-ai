@@ -98,6 +98,8 @@ const QEditor = ({ lng }) => {
     "光标位置",
     0
   );
+  const cursorPositionRef = useRef<number>(0);
+  
   //
   // 初始化 Quill 编辑器
   const isMounted = useRef(false);
@@ -105,13 +107,21 @@ const QEditor = ({ lng }) => {
   // 选择论文来源
   const [selectedSource, setSelectedSource] = useLocalStorage(
     "学术引擎",
-    "pubmed"
+    "semanticScholar"
   ); // 默认选项
   //选择语言模型
   const [selectedModel, setSelectedModel] = useLocalStorage(
     "gpt语言模型",
     "deepseek-chat"
   ); // 默认选项
+  const [customModel, setCustomModel] = useLocalStorage(
+    "自定义模型",
+    ""
+  ); // 自定义模型名称
+  const [isCustomModel, setIsCustomModel] = useLocalStorage(
+    "使用自定义模型",
+    false
+  ); // 是否使用自定义模型
   const [generatedPaperNumber, setGeneratedPaperNumber] = useLocalStorage(
     "生成次数",
     1
@@ -136,6 +146,27 @@ const QEditor = ({ lng }) => {
   );
   //supabase
   const supabase = createClient();
+
+  // 获取实际使用的模型名称
+  const getActualModel = () => {
+    return isCustomModel && customModel ? customModel : selectedModel;
+  };
+
+  useEffect(() => {
+    if (typeof cursorPosition === "number") {
+      cursorPositionRef.current = cursorPosition;
+    }
+  }, [cursorPosition]);
+
+  const getResolvedCursorPosition = () => {
+    const liveSelection = quill?.getSelection();
+    if (liveSelection && typeof liveSelection.index === "number") {
+      cursorPositionRef.current = liveSelection.index;
+      return liveSelection.index;
+    }
+    return cursorPositionRef.current;
+  };
+
   useEffect(() => {
     if (!isMounted.current) {
       editor.current = new Quill("#editor", {
@@ -161,6 +192,7 @@ const QEditor = ({ lng }) => {
       editor.current.on("selection-change", function (range) {
         if (range) {
           // console.log('User has made a new selection', range);
+          cursorPositionRef.current = range.index;
           setCursorPosition(range.index); // 更新光标位置
         } else {
           console.log("No selection or cursor in the editor.");
@@ -251,14 +283,14 @@ const QEditor = ({ lng }) => {
   // 强制更新为我设置的API
   // useEffect(() => {
   //   dispatch(setApiKey("sk-GHuPUV6ERD8wVmmr36FeB8D809D34d93Bb857c009f6aF9Fe"));
-  //   dispatch(setUpsreamUrl("https://one.paperai.life"));
+  //   dispatch(setUpsreamUrl("https://one.14790897.xyz"));
   // });
   useEffect(() => {
-    if (upsreamUrl === "https://one.liuweiqing.top") {
+    if (upsreamUrl === "https://one.paperai.life"|| upsreamUrl === "https://one.14790897.xyz") {
       dispatch(
         setApiKey("sk-GHuPUV6ERD8wVmmr36FeB8D809D34d93Bb857c009f6aF9Fe")
       );
-      dispatch(setUpsreamUrl("https://one.paperai.life"));
+      dispatch(setUpsreamUrl("https://new.14790897.xyz"));
     }
   }, [upsreamUrl]);
   const handleTextChange = debounce(async function (delta, oldDelta, source) {
@@ -308,7 +340,8 @@ const QEditor = ({ lng }) => {
     // 创建一个新的 AbortController 实例
     const newController = new AbortController();
     setController(newController);
-    quill!.setSelection(cursorPosition!, 0); // 将光标移动到原来的位置
+    const targetCursorPosition = getResolvedCursorPosition();
+    quill!.setSelection(targetCursorPosition, 0); // 将光标移动到原来的位置
     setOpenProgressBar(true); //开启进度条
     try {
       if (actionType === "write") {
@@ -317,16 +350,23 @@ const QEditor = ({ lng }) => {
         await sendMessageToOpenAI(
           userInput,
           quill!,
-          selectedModel!,
+          getActualModel()!,
           apiKey,
           upsreamUrl,
           prompt,
-          cursorPosition!,
+          targetCursorPosition,
           true,
-          newController.signal // 传递 AbortSignal
+          newController.signal, // 传递 AbortSignal
         );
       } else if (actionType === "paper2AI") {
         // paper2AI 逻辑，根据 actionParam 处理特定任务
+        if (!topic?.trim()) {
+          toast.info("未输入关键词，正在根据当前内容自动提取主题", {
+            position: "top-center",
+            autoClose: 2000,
+            pauseOnHover: true,
+          });
+        }
         let offset = -1;
         if (generatedPaperNumber != 1) offset = 0; //如果生成的数量不为1，则从0开始
         //如果说要评估主题是否匹配的话,就要多获取一些文献
@@ -339,18 +379,25 @@ const QEditor = ({ lng }) => {
           if (!topic) {
             //使用ai提取当前要请求的论文主题
             const prompt =
-              "As a topic extraction assistant, you can help me extract the current discussion of the paper topic, I will enter the content of the paper, you extract the paper topic , no more than two, Hyphenated query terms yield no matches (replace it with space to find matches) return format is: topic1 topic2";
-            const userMessage = getTextBeforeCursor(quill!, 2000);
+              "As a topic extraction assistant, help me extract the current paper topic from the provided context. Return no more than two keywords. Prioritize English academic keywords (translate non-English topic words into standard English terms when possible). Hyphenated query terms yield no matches, so replace hyphens with spaces. Return format: topic1 topic2";
+            const selection = quill!.getSelection();
+            const cursorIndex = selection ? selection.index : quill!.getLength();
+            const beforeLength = 1200;
+            const afterLength = 800;
+            const beforeStart = Math.max(0, cursorIndex - beforeLength);
+            const beforeText = quill!.getText(beforeStart, cursorIndex - beforeStart);
+            const afterText = quill!.getText(cursorIndex, afterLength);
+            const userMessage = `前文:\n${beforeText}\n\n后文:\n${afterText}`;
             topic = await sendMessageToOpenAI(
               userMessage,
               null,
-              selectedModel!,
+              getActualModel()!,
               apiKey,
               upsreamUrl,
               prompt,
               null,
               false,
-              newController.signal // 传递 AbortSignal
+              newController.signal, // 传递 AbortSignal
             );
             console.log("topic in AI before removeSpecialCharacters", topic);
             topic = removeSpecialCharacters(topic);
@@ -366,7 +413,7 @@ const QEditor = ({ lng }) => {
             "offset in paper2AI:",
             offset,
             "limit in paper2AI:",
-            limit
+            limit,
           );
           let rawData, dataString, newReferences;
           if (selectedSource === "arxiv") {
@@ -378,9 +425,9 @@ const QEditor = ({ lng }) => {
                   rawData,
                   apiKey,
                   upsreamUrl,
-                  selectedModel!,
+                  getActualModel()!,
                   topic,
-                  newController.signal
+                  newController.signal,
                 );
               rawData = relevantPapers;
             }
@@ -400,9 +447,9 @@ const QEditor = ({ lng }) => {
           } else if (selectedSource === "semanticScholar") {
             rawData = await getSemanticPapers(
               topic,
-              `${timeRange}-2024`,
+              `${timeRange}-2026`,
               offset,
-              limit
+              limit,
             );
             //判断返回的文献是否跟用户输入的主题相关
             if (isEvaluateTopicMatch) {
@@ -411,9 +458,9 @@ const QEditor = ({ lng }) => {
                   rawData,
                   apiKey,
                   upsreamUrl,
-                  selectedModel!,
+                  getActualModel()!,
                   topic,
-                  newController.signal
+                  newController.signal,
                 );
               rawData = relevantPapers;
             }
@@ -437,7 +484,7 @@ const QEditor = ({ lng }) => {
               topic,
               Number(timeRange)!,
               offset,
-              limit
+              limit,
             );
             if (!rawData) {
               throw new Error("未搜索到文献 from PubMed.");
@@ -449,9 +496,9 @@ const QEditor = ({ lng }) => {
                   rawData,
                   apiKey,
                   upsreamUrl,
-                  selectedModel!,
+                  getActualModel()!,
                   topic,
-                  newController.signal
+                  newController.signal,
                 );
               rawData = relevantPapers;
             }
@@ -482,19 +529,19 @@ const QEditor = ({ lng }) => {
           // 生成AI PROMPT
           const content = `之前用户已经完成的内容上下文：${getTextBeforeCursor(
             quill!,
-            800
+            800,
           )},搜索到的论文内容:${trimmedMessage},需要完成的论文主题：${topic},请根据搜索到的论文内容完成用户的论文`;
           showExpandableToast(`搜索论文完成，搜索到的论文:${trimmedMessage}`);
           await sendMessageToOpenAI(
             content,
             quill!,
-            selectedModel!,
+            getActualModel()!,
             apiKey,
             upsreamUrl,
             systemPrompt,
-            cursorPosition!,
+            targetCursorPosition,
             true,
-            newController.signal // 传递 AbortSignal
+            newController.signal, // 传递 AbortSignal
           );
           //在对应的位置添加文献
           const nearestNumber = getNumberBeforeCursor(quill!);
@@ -502,7 +549,7 @@ const QEditor = ({ lng }) => {
             addReferencesRedux({
               references: newReferences,
               position: nearestNumber,
-            })
+            }),
           );
           //修改offset使得按照接下来的顺序进行获取文献
           offset += 2;
@@ -516,7 +563,7 @@ const QEditor = ({ lng }) => {
           position: "top-center",
           autoClose: 2000,
           pauseOnHover: true,
-        }
+        },
       );
     } catch (error) {
       toast.error(`AI写作出现错误(持续无法使用请切换deepseek模型): ${error}`, {
@@ -535,7 +582,7 @@ const QEditor = ({ lng }) => {
           supabase,
           updatedContent,
           references,
-          paperNumberRedux
+          paperNumberRedux,
         );
       }
       setOpenProgressBar(false);
@@ -549,78 +596,114 @@ const QEditor = ({ lng }) => {
       setController(null); // 重置 controller 状态
     }
   };
+
+  const buttonBaseClass =
+    "inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-semibold transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60";
+  const secondaryButtonClass =
+    `${buttonBaseClass} border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50 hover:border-slate-400 focus-visible:ring-slate-400`;
+  const primaryButtonClass =
+    `${buttonBaseClass} border border-amber-600 bg-amber-500 text-white shadow-md hover:bg-amber-600 hover:shadow-lg focus-visible:ring-amber-500`;
+  const utilityButtonClass =
+    `${buttonBaseClass} whitespace-nowrap border border-slate-300 bg-slate-100 text-slate-800 shadow-sm hover:bg-slate-200 hover:border-slate-400 focus-visible:ring-slate-400`;
+  const dangerButtonClass =
+    `${buttonBaseClass} fixed bottom-4 left-4 border border-red-700 bg-red-600 text-white shadow-lg hover:bg-red-700 hover:shadow-xl focus-visible:ring-red-500`;
+
   return (
-    <div className="flex   flex-col ">
-      <div id="Qtoolbar" className="space-y-2 flex justify-between">
+    <div className="flex flex-col ">
+      <div
+        id="Qtoolbar"
+        className="flex flex-col md:flex-row md:flex-wrap gap-2 md:items-center justify-between mb-2 p-2 bg-gray-50 rounded"
+      >
         <textarea
           value={userInput}
           onChange={handleInputChange}
-          className="textarea-focus-expand flex-grow shadow appearance-none border rounded py-2 px-3 mr-2 text-grey-darker"
+          className="textarea-focus-expand flex-grow shadow appearance-none border rounded py-2 px-3 lg:mr-2 text-grey-darker w-full md:w-auto"
           placeholder={t(
-            "点击AI写作就是正常的对话交流，点击寻找文献会根据输入的主题词去寻找对应论文"
+            "点击AI写作是正常对话；点击寻找文献会按关键词找文献（可留空，系统将自动根据上下文提取主题）",
           )}
         />
-        <button
-          onClick={() => handleAIAction(userInput, "write")}
-          className="bg-gray-300 hover:bg-gray-400 text-black font-bold py-2 px-4 mr-2 rounded"
-        >
-          {t("AI写作")}
-        </button>
-        <button
-          onClick={() => handleAIAction(userInput, "paper2AI")}
-          className="bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-2 px-4 mr-2 rounded"
-        >
-          {t("Paper2AI")}
-        </button>
-        {/* 论文网站 */}
-        <select
-          title={t("选择论文来源")}
-          value={selectedSource}
-          onChange={(e) => setSelectedSource(e.target.value)}
-          className=" border border-gray-300 bg-white py-2 px-3 rounded leading-tight focus:outline-none focus:bg-white focus:border-gray-500"
-        >
-          <option value="arxiv">arxiv</option>
-          <option value="semanticScholar">semantic scholar</option>
-          <option value="pubmed">pubmed</option>
-        </select>
-        {/* AI模型 */}
-        <select
-          title={t("选择AI模型")}
-          value={selectedModel}
-          onChange={(e) => setSelectedModel(e.target.value)}
-          className=" border border-gray-300 bg-white py-2 px-3 rounded leading-tight focus:outline-none focus:bg-white focus:border-gray-500 "
-        >
-          <option value="gpt-3.5-turbo">gpt-3.5-turbo</option>
-          <option value="gpt-4">gpt-4</option>
-          <option value="deepseek-chat">deepseek-chat</option>
-          <option value="commandr">commandr</option>
-          <option value="gemini-pro">gemini-pro</option>
-          <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
-          <option value="llama2-70b-4096">llama2-70b-4096</option>
-        </select>
-        {/* 进行几轮生成 */}
-        <input
-          type="number"
-          title={t("生成轮数")}
-          value={generatedPaperNumber}
-          onChange={handleGeneratedPaperNumberChange}
-          className="border border-gray-300 text-gray-700 text-sm p-1 rounded w-16"
-        />
-        {/* 时间范围 */}
-        <input
-          type="number"
-          title={t("时间范围")}
-          value={timeRange}
-          onChange={(e) => setTimeRange(e.target.value)}
-          className="border border-gray-300 text-gray-700 text-sm p-1 rounded w-16"
-        />
-        <button
-          onClick={() => formatTextInEditor(quill)} // 假设 updateIndex 是处理更新操作的函数
-          className="bg-gray-300 hover:bg-gray-400 text-black font-bold py-2 px-4 rounded"
-          title={t("更新文中的上标，使得数字顺序排列")}
-        >
-          {t("更新索引")}
-        </button>
+
+        <div className="flex flex-wrap gap-2 items-center w-full md:w-auto mt-2 md:mt-0">
+          <button
+            onClick={() => handleAIAction(userInput, "write")}
+            className={secondaryButtonClass}
+          >
+            {t("AI写作")}
+          </button>
+          <button
+            onClick={() => handleAIAction(userInput, "paper2AI")}
+            className={primaryButtonClass}
+          >
+            {t("Paper2AI")}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2 items-center w-full md:w-auto mt-2 md:mt-0">
+          {/* 论文网站 */}
+          <select
+            title={t("选择论文来源")}
+            value={selectedSource}
+            onChange={(e) => setSelectedSource(e.target.value)}
+            className="border border-gray-300 bg-white py-2 px-3 rounded leading-tight focus:outline-none focus:bg-white focus:border-gray-500"
+          >
+            <option value="arxiv">arxiv</option>
+            <option value="semanticScholar">semantic scholar</option>
+            <option value="pubmed">pubmed</option>
+          </select>
+          {/* AI模型 */}
+          <select
+            title={t("选择AI模型")}
+            value={isCustomModel ? "custom" : selectedModel}
+            onChange={(e) => {
+              if (e.target.value === "custom") {
+                setIsCustomModel(true);
+              } else {
+                setIsCustomModel(false);
+                setSelectedModel(e.target.value);
+              }
+            }}
+            className="border border-gray-300 bg-white py-2 px-3 rounded leading-tight focus:outline-none focus:bg-white focus:border-gray-500"
+          >
+            <option value="gpt-4.1">gpt-4.1</option>
+            <option value="gemini-flash-latest">gemini-flash-latest</option>
+            <option value="deepseek-chat">deepseek-chat</option>
+            <option value="custom">{t("自定义模型")}</option>
+          </select>
+          {/* 自定义模型输入框 */}
+          {isCustomModel && (
+            <input
+              type="text"
+              title={t("输入自定义模型名称")}
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+              placeholder={t("输入模型名称")}
+              className="border border-gray-300 text-gray-700 text-sm py-2 px-3 rounded focus:outline-none focus:bg-white focus:border-gray-500 w-24 md:w-auto"
+            />
+          )}
+          {/* 进行几轮生成 */}
+          <input
+            type="number"
+            title={t("生成轮数")}
+            value={generatedPaperNumber}
+            onChange={handleGeneratedPaperNumberChange}
+            className="border border-gray-300 text-gray-700 text-sm p-2 rounded w-16"
+          />
+          {/* 时间范围 */}
+          <input
+            type="number"
+            title={t("时间范围")}
+            value={timeRange}
+            onChange={(e) => setTimeRange(e.target.value)}
+            className="border border-gray-300 text-gray-700 text-sm p-2 rounded w-20"
+          />
+          <button
+            onClick={() => formatTextInEditor(quill)}
+            className={utilityButtonClass}
+            title={t("更新文中的上标，使得数字顺序排列")}
+          >
+            {t("更新索引")}
+          </button>
+        </div>
       </div>
       {openProgressBar ? (
         <ProgressDisplay
@@ -637,7 +720,7 @@ const QEditor = ({ lng }) => {
       {openProgressBar ? (
         <button
           onClick={handleStop}
-          className="fixed bottom-4 left-4 bg-red-500 hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-opacity-50 active:bg-red-700 text-white font-bold py-2 px-4 rounded transition ease-in-out duration-150 shadow-lg hover:shadow-xl"
+          className={dangerButtonClass}
         >
           {t("停止生成")}
         </button>

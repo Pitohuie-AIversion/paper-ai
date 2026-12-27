@@ -2,12 +2,15 @@ import { GeistSans } from "geist/font/sans";
 import "./globals.css";
 import { GoogleAnalytics } from "@next/third-parties/google";
 import Script from "next/script";
+import type { Metadata } from "next";
+import ChatwootWidget from "@/components/ChatwootWidget";
+import AuthRefresher from "@/components/AuthRefresher";
 
 const defaultUrl = process.env.VERCEL_URL
   ? `https://${process.env.VERCEL_URL}`
   : "http://localhost:3000";
 
-export const metadata = {
+export const metadata: Metadata = {
   manifest: "/manifest.json",
   metadataBase: new URL(defaultUrl),
   title: "paper ai 使用真实文献让AI完成论文",
@@ -33,16 +36,19 @@ export const metadata = {
   },
   openGraph: {
     images:
-      "https://file.paperai.life/2024/02/540f3476ef43c831934ce0359c367acd.png",
+      "https://file.14790897.xyz/2024/02/540f3476ef43c831934ce0359c367acd.png",
   },
   twitter: {
-    card: "page",
+    card: "summary",
     title: "AI write",
     description: "The fastest way to write paper",
     creator: "@hahfrank",
     images: [
-      "https://file.paperai.life/2024/02/540f3476ef43c831934ce0359c367acd.png",
+      "https://file.14790897.xyz/2024/02/540f3476ef43c831934ce0359c367acd.png",
     ],
+  },
+  other: {
+    "google-adsense-account": "ca-pub-9877865887965092",
   },
 };
 
@@ -84,14 +90,24 @@ export default function RootLayout({
       {/* google一键登录 */}
       <Script src="https://accounts.google.com/gsi/client" async></Script>
       <body className="bg-background text-foreground">
+        <AuthRefresher />
         <main className="min-h-screen flex flex-col items-center">
           {children}
+          <ChatwootWidget />
         </main>
       </body>
       {/* 谷歌分析 */}
       <GoogleAnalytics gaId="G-05DHTG9XQ5" />
-      {/* vocechat聊天 */}
+      {/* 谷歌adsense */}
       <Script
+        async
+        src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9877865887965092"
+        crossOrigin="anonymous"
+        // onLoad={() => console.log("adsense Script loaded successfully.")}
+        // onError={(e) => console.error("Failed to load script adsense:", e)}
+      ></Script>
+      {/* vocechat聊天 */}
+      {/* <Script
         data-host-id="1"
         data-auto-reg="true"
         data-login-token=""
@@ -103,7 +119,7 @@ export default function RootLayout({
         data-welcome="欢迎提问"
         src="https://voce.paperai.life/widget.js"
         async
-      ></Script>
+      ></Script> */}
     </html>
   );
 }
